@@ -1,5 +1,5 @@
 services:
-  thermalsharpening:
+  sentinel2sr10m:
     build:
       context: .
       dockerfile: Dockerfile

@@ -1,0 +1,2 @@
+phase,epoch,loss,mae,mse,rmse,psnr,ergas,sam
+train,0,0.027543,0.027543,0.001814,0.040713,28.227203,1.237341,0.896628

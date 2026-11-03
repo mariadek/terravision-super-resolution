@@ -5,12 +5,16 @@ input:
   directory: "/data/sentinel2l2a"
 
 search:
-  max_cloud_cover: 10 
+  max_cloud_cover: 10
+
+prediction:
+  uncertainty: False
+  iterations: 1 
 
 thumbnail_size: [343, 343]
 
 cleanup_data_tmp: False
-  
+
 output:
   directory: "outputs"
   format: "GeoTIFF"

@@ -242,7 +242,7 @@ class Sentinel2Downloader:
                 "Sentinel-2 product already downloaded: %s",
                 output_path,
             )
-            return str(output_path)
+            return output_path
 
         temp_path.unlink(missing_ok=True)
 
@@ -293,7 +293,7 @@ class Sentinel2Downloader:
             output_path,
         )
 
-        return str(destination_dir)
+        return output_path
 
     def download_s3_assets(
         self,
