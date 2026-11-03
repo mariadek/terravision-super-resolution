@@ -1,0 +1,28 @@
+project:
+  name: sentinel-2-l2a-sr-10m
+
+input:
+  directory: "/data/sentinel2l2a"
+
+search:
+  max_cloud_cover: 10 
+
+thumbnail_size: [343, 343]
+
+cleanup_data_tmp: False
+  
+output:
+  directory: "outputs"
+  format: "GeoTIFF"
+
+output_COG: True
+
+storage:
+  s3:
+    enabled: False
+    bucket: 'public'
+    prefix: "sentinel-2-l2a-sr-10m"
+
+stac:
+  enabled: False
+  collection_id: "sentinel-2-l2a-sr-10m"
