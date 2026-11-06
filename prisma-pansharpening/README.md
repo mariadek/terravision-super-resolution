@@ -141,21 +141,107 @@ Or run without specifying a configuration file:
 
 The primary output is a spatially enhanced **PRISMA hyperspectral product** with a target spatial resolution of **5 m**.
 
-## Evaluation
+## Reduced-resolution validation
 
-The quality of the pansharpened PRISMA products can be evaluated using complementary **spectral and spatial quality metrics** to assess both the preservation of hyperspectral information and the improvement in spatial detail.
+An optional assessment follows the EnMAP workflow, adapted to PRISMA's **6x**
+ratio. It uses the original retained/coregistered **30 m HS** cube and the raw
+**5 m PRISMA PAN**, before orthogonalization or PAN adjustment. It does not
+require a final 5 m pansharpened product and makes no claim of independent
+5 m reference accuracy. Sentinel-2 is only the geometric reference, not PAN
+input for this experiment.
 
-Example evaluation metrics include:
+Install in the existing processing environment:
 
-* **Spectral Angle Mapper (SAM):** measures the spectral similarity between reference and reconstructed hyperspectral pixels. Lower values indicate better spectral preservation.
-* **ERGAS (Erreur Relative Globale Adimensionnelle de Synthèse):** measures the overall relative reconstruction error across spectral bands. Lower values indicate better reconstruction quality.
-* **Peak Signal-to-Noise Ratio (PSNR):** quantifies reconstruction quality based on the difference between reference and reconstructed imagery. Higher values indicate better performance.
-* **Structural Similarity Index (SSIM):** evaluates the preservation of spatial structure, contrast, and local image characteristics. Higher values indicate greater structural similarity.
-* **Correlation Coefficient (CC):** measures the correlation between reference and reconstructed spectral bands. Values closer to 1 indicate stronger agreement.
-* **Root Mean Square Error (RMSE):** measures the magnitude of reconstruction errors between reference and predicted data. Lower values indicate better agreement.
+```bash
+pip install -r requirements-validation.txt
+```
 
-Where high-resolution reference hyperspectral data are not available, evaluation can also be performed using **reduced-resolution experiments**, in which the original EnMAP data are spatially degraded and subsequently reconstructed to enable comparison against a known reference.
+Run from `prisma-pansharpening/` without download or publication credentials:
+
+```bash
+python src/validate_prisma.py \
+  --hs /path/retained_coregistered_PRISMA_30m.tif \
+  --pan /path/raw_coregistered_PRISMA_PAN_5m.tif \
+  --output-dir outputs/validation/site_scene
+```
+
+Inputs must share a north-up CRS, a 6x pixel-size ratio and integer alignment
+on the fine grid. The validator rejects fractional offsets rather than
+silently resampling them. Coregister and mask clouds/invalid reflectance first.
+A common 30 m footprint is trimmed to complete 6x6 cells. Both inputs are
+Gaussian-smoothed and block-averaged by six: **180 m HS + 30 m PAN -> 30 m HS**.
+The original 30 m observations are the withheld reference. The existing PRISMA
+GSA functions fit all retained bands on the degraded pair and reconstruct using
+the production float32 second-stage routine. Bilinear interpolation of the
+same 180 m HS cube supplies the baseline.
+
+Gaussian sigma defaults to 1.5 pixels of each source grid, with
+radius=ceil(3*sigma), reflective boundaries and strict valid support. This is an
+assumed Wald-style operator, not a calibrated PRISMA MTF. Strip reads include
+halos to avoid filtering seams. Invalid degraded inputs produce an unavailable
+result with a reason: the existing GSA requires a fully valid rectangle. Missing
+values are not filled. GSA fitting still loads the common degraded pair in
+memory; select an appropriate valid crop for large scenes.
+
+Enable the optional pipeline step in `configs/config.yaml`:
+
+```yaml
+validation:
+  enabled: true
+  modes: [reduced]
+  output_directory: outputs/validation
+  border: 0
+  metric_divisor: 1
+  degradation_sigma: 1.5
+  bands: null
+```
+
+Then use the normal `src/main.py` command. Validation runs after registration
+and common cropping, before first-stage GSA. With AOI cropping enabled it
+validates the raw pair in the requested AOI. It does not change the normal
+production output or publish validation intermediates. Disabled validation
+imports no add-on dependencies. `--modes reduced` is an optional standalone
+compatibility flag; full-resolution assessment is not supported.
+
+### Metrics and outputs
+
+- Per-band RMSE and arithmetic mean band RMSE, in source units divided by
+  `metric_divisor` (default 1; do not apply a DN scale to already scaled reflectance).
+- SAM: mean valid nonzero-spectrum angle in degrees.
+- ERGAS: whole-footprint relative error with the scale ratio fixed at **6**.
+- Q2n: sewar multiband index averaged over complete valid 32x32 blocks;
+  incomplete, invalid and undefined support is reported explicitly.
+
+No PyTorch, TorchMetrics, full-resolution QNR or RQNR dependency is introduced.
+`--bands` takes unique 1-based indices in the RETAINED cube and limits metrics
+only. Reconstruction always uses all retained bands. `--border` excludes outer
+30 m reference pixels. Keep masks, scaling, band selection and degradation
+fixed across comparisons. Errors/SAM/ERGAS are pooled over valid pixels, not
+averaged by reconstruction chunk. Undefined metrics are null.
+
+Each run allocates a fresh numbered folder to preserve earlier outputs:
+
+- `metrics.json`: scores, input paths, selected bands, window/trim, degradation
+  and unavailable-result explanations.
+- `metrics.csv`: model/bilinear multiband scores and per-band RMSE.
+- `reduced/reference_30m.tif`: retained original HS reference.
+- `reduced/input_180m.tif`, `reduced/guidance_30m.tif`: degraded inputs.
+- `reduced/*Pansharpened.tif`: reconstructed 30 m HS cube.
+- `reduced/bilinear_30m.tif`: baseline; other files are GSA intermediates.
+
+Wavelength/FWHM metadata are passed to the reconstructed product when present.
+Record the code commit, source products, registration, band screening and
+validation configuration with reported results. Scores quantify reconstruction
+at **30 m**, subject to scale-transfer assumptions, rather than observed 5 m
+spectral accuracy.
+
+Run numerical and GeoTIFF integration checks with:
+
+```bash
+python -m unittest discover -s tests -v
+```
 
 ## License
 
 This workflow is distributed under the same open-source license as the main TERRAVISION Super-Resolution repository. See the [`LICENSE`](../LICENSE) file for details.
+

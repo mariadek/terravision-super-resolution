@@ -821,8 +821,30 @@ class PipelineConfig:
             # Step 6. Crop Images
             pan_cropped_path, hs_cropped_path, over_bbox = self.crop(coregistered_pan_path, coregistered_hs_path)
 
+            # Optional reduced-resolution assessment uses ORIGINAL retained HS
+            # and raw PAN, before orthogonalization or gain/bias adjustment.
+            validation = config.get('validation', {})
+            if validation.get('enabled', False):
+                from validate_prisma import run_files
+                validation_hs = Path(hs_cropped_path)
+                validation_pan = Path(pan_cropped_path)
+                if self.crop_to_aoi:
+                    validation_hs, validation_pan, _ = self.crop_aoi(
+                        validation_hs, validation_pan, aoi, over_bbox)
+                run_files(
+                    validation_hs, validation_pan,
+                    output_dir=Path(validation.get('output_directory', 'outputs/validation')) / Path(prisma_file).stem,
+                    modes=validation.get('modes', ['reduced']),
+                    border=validation.get('border', 0),
+                    metric_divisor=validation.get('metric_divisor', 1),
+                    degradation_sigma=validation.get('degradation_sigma', 1.5),
+                    bands=validation.get('bands'),
+                )
+
             # Step 7. 1st Stage Pansharpening
             hs_ortho_path, pan_adjusted_path, means, coeffs = self.pansharpen_1st_stage(pan_cropped_path, hs_cropped_path)
+
+            hs_cropped_path, pan_cropped_path = hs_ortho_path, pan_adjusted_path
 
             # Step 8. Crop to AOI
             if self.crop_to_aoi: 

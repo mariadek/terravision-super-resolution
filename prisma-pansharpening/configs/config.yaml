@@ -37,3 +37,13 @@ storage:
 stac:
   enabled: True
   collection_id: "prisma-pan-tv"
+
+# Optional reduced-resolution validation; disabled by default.
+validation:
+  enabled: false
+  modes: [reduced]
+  output_directory: outputs/validation
+  border: 0
+  metric_divisor: 1
+  degradation_sigma: 1.5
+  bands: null
