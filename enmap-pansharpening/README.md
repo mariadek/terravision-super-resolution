@@ -175,3 +175,106 @@ Where high-resolution reference hyperspectral data are not available, evaluation
 ## License
 
 This workflow is distributed under the same open-source license as the main TERRAVISION Super-Resolution repository. See the [`LICENSE`](../LICENSE) file for details.
+
+## Reduced-resolution validation only
+
+This validation update performs **only reduced-resolution assessment**, with
+RMSE, SAM, ERGAS and Q2n. It has no PyTorch or TorchMetrics dependency and does
+not run full-resolution QNR, spectral/spatial QNR distortion or RQNR.
+
+Install the add-on in the existing EnMAP environment:
+
+```bash
+pip install -r requirements-validation.txt
+```
+
+### Run independently on local data
+
+```bash
+python src/validate_enmap.py \
+  --hs /path/retained_coregistered_EnMAP_30m.tif \
+  --pan /path/raw_synthetic_PAN_10m.tif \
+  --output-dir outputs/validation/site_scene
+```
+
+No final 10m pansharpened image is needed. Use the original retained EnMAP
+bands and raw Sentinel-2-derived synthetic PAN after geometric alignment,
+not the orthogonalized HS or gain/bias-adjusted PAN. Inputs must share a CRS,
+a north-up 3x grid ratio and alignment to complete 10m cells. Registration is
+not silently inferred or corrected by validation.
+
+### Run automatically with the existing pipeline
+
+Replace any previous validation block with:
+
+```yaml
+validation:
+  enabled: true
+  modes: [reduced]
+  output_directory: outputs/validation
+  border: 0
+  metric_divisor: 1
+  degradation_sigma: 1.5
+  bands: null
+```
+
+Then run the existing `src/main.py` command. The pipeline passes the original
+retained/coregistered 30m cube and raw 10m synthetic PAN to validation before
+removing temporary files. The validator does not assess the normal 10m output.
+The standalone command works without download/STAC/S3 credentials. Remove old
+`full`, `qnr_tile_size` and `--prediction` settings from validation commands;
+`--modes reduced` is optional. Full mode is explicitly rejected.
+
+### Experimental setup and outputs
+
+The common footprint is selected on the original 30m grid and trimmed on its
+right/bottom edges to complete 3x3 cells. The HS and PAN are each degraded by
+3, producing **90m HS and 30m PAN inputs**. Degradation uses a Gaussian with
+sigma=1.5 source pixels (configurable), radius=ceil(3*sigma), reflective boundary
+padding and 3x3 block averaging. This is an assumed Wald-style operator, not a
+calibrated EnMAP MTF. Overlapping strip reads preserve filter support between
+strips; no-data influence is masked.
+
+The existing repository GSA and reconstruction functions generate a **30m HS
+reconstruction** from the degraded inputs, including the production method's
+int16 conversion. It is compared with the original observed 30m cube. A
+bilinear interpolation baseline upsamples the same 90m HS to the reference
+30m grid. All retained bands participate in GSA; `bands` optionally restricts
+only the metric calculation, with 1-based retained-band indices. The default
+uses every retained band.
+
+The existing GSA method requires completely valid degraded input arrays. If
+there are invalid pixels, validation records an unavailable result and its
+reason; it does not fill missing reflectance or substitute independent
+per-tile GSA fits. Select a valid source rectangle for such scenes.
+
+Metrics are calculated as follows:
+
+* **RMSE:** per-band reconstruction error and arithmetic mean of band RMSEs,
+  in source units divided by the common `metric_divisor`.
+* **SAM:** mean spectral angle in degrees across valid, nonzero pixel spectra.
+* **ERGAS:** whole-footprint per-band MSE normalized by squared reference means,
+  with the enhancement ratio fixed at 3.
+* **Q2n:** sewar's multiband index averaged over complete valid 32x32 blocks.
+  Invalid/undefined blocks and incomplete edges are counted explicitly.
+
+Error/SAM/ERGAS statistics are pooled across all valid reference pixels rather
+than averaged from inference windows. Undefined scores are null. `border`
+excludes outer pixels on the 30m reference grid. Keep evaluation bands,
+degradation, masks and radiometric scaling fixed between experiments. Results
+measure reconstruction at the observable **30m reference scale**, not independent
+accuracy of a native 10m product.
+
+Each run preserves earlier results by allocating a new numbered folder:
+
+* `metrics.json`: metrics, input paths, band selection, scale, source window,
+  degradation parameters, valid support and any unavailable-result reason.
+* `metrics.csv`: model/bilinear multiband scores and per-band RMSE.
+* `reduced/reference_30m.tif`: original observations used as the reference.
+* `reduced/input_90m.tif` and `reduced/guidance_30m.tif`: degraded inputs.
+* `reduced/PANSHARP_*.TIF`: reconstructed 30m hyperspectral cube.
+* `reduced/bilinear_30m.tif`: baseline reconstruction.
+
+Progress bars cover degradation, metric calculation and the repository's
+chunked reconstruction. Validation GeoTIFFs are experimental intermediates,
+not additional production products.

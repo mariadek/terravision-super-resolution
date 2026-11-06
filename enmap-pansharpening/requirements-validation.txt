@@ -1,0 +1,7 @@
+# Reduced-resolution validation only; no PyTorch or TorchMetrics.
+numpy>=1.24
+scipy>=1.11
+rasterio>=1.3
+scikit-image>=0.22
+sewar==0.4.10
+tqdm>=4.66

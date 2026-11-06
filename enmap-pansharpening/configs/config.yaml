@@ -39,3 +39,13 @@ storage:
 stac:
   enabled: False
   collection_id: "enmap-l2a-pansharpened-gsa-10m"
+
+# Reduced-resolution assessment only; original 30m HS is the reference.
+validation:
+  enabled: false
+  modes: [reduced]
+  output_directory: "outputs/validation"
+  border: 0
+  metric_divisor: 1
+  degradation_sigma: 1.5
+  bands: null                # metric-only subset; reconstruction uses all retained bands

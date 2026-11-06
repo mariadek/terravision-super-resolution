@@ -79,6 +79,9 @@ class PipelineConfig:
 
         self.chunk_size = config['pansharpening']['chunk_size']
         self.padding_size = config['pansharpening']['padding_size']
+        self.validation = config.get('validation', {})
+        if not isinstance(self.validation, dict) or not isinstance(self.validation.get('enabled', False), bool):
+            raise ValueError('validation must be a mapping with a boolean enabled flag')
 
         # ---------------------------------------------------------
         # Output configuration
@@ -245,6 +248,7 @@ class PipelineConfig:
 
                 # 9. Crop both datasets to their common valid extent
                 cropped, bbox = registration.crop(coregistered)
+                validation_pair = cropped  # Original 30m HS and raw 10m synthetic PAN.
 
                 # 10. First pansharpening stage
                 intermediate, parameters = pansharpening.pansharpen(cropped)
@@ -296,6 +300,15 @@ class PipelineConfig:
                     raise RuntimeError(
                         f"Reconstructed product is empty: {output_path}"
                     )
+
+                if self.validation.get('enabled', False):
+                    from validate_enmap import run_files
+                    options = dict(self.validation)
+                    options.pop('enabled', None)
+                    options.pop('qnr_tile_size', None)  # Obsolete full-resolution setting.
+                    validation_root = Path(options.pop('output_directory', self.output_directory / 'validation'))
+                    run_files(validation_pair.enmap_path, validation_pair.sentinel2_pan_path,
+                              output_dir=validation_root / enmap_scene.id, **options)
 
                 # 13. Create thumbnails
                 output_ql = create_thumbnail(output_path, self.thumbnail_size)
