@@ -61,10 +61,10 @@ The main objectives of this repository are to:
 
 ```text
 terravision-super-resolution/
-├── sentinel2/
-├── prisma/
-├── enmap/
-├── sentinel3lst/
+├── sentinel2-sr-10m/
+├── prisma-pansharpening/
+├── enmap-pansharpening/
+├── sentinel3lst-sharpening/
 ├── LICENSE
 └── README.md
 ```
