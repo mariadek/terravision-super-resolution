@@ -1,211 +1,157 @@
 # EnMAP Hyperspectral Pansharpening
 
-This directory contains the **EnMAP hyperspectral pansharpening workflow** developed within the **TERRAVISION Horizon Europe project**. The workflow enhances the spatial resolution of EnMAP hyperspectral imagery from **30 m to 10 m** by exploiting high-spatial-resolution **Sentinel-2 multispectral imagery**.
+Part of the [TERRAVISION Super-Resolution Workflows](../README.md), developed within the Horizon Europe TERRAVISION project.
+
+This workflow combines EnMAP Level-2A hyperspectral observations at 30 m with Sentinel-2 Level-2A multispectral observations at 10 m to reconstruct a hyperspectral product on a 10 m pixel grid. It supports mineral exploration and environmental monitoring through spatial enhancement of VNIR/SWIR imagery. The output is a derived estimate, not an independent hyperspectral observation at 10 m.
 
 ## Methodology
 
-The workflow combines the spectral information contained in the **EnMAP hyperspectral data** with the higher-resolution spatial information provided by **Sentinel-2 10 m multispectral bands** using the **Gram-Schmidt Pan Sharpening** method.
+The workflow uses Gram–Schmidt Adaptive (GSA) pansharpening, a component-substitution data fusion method. Unlike PRISMA, EnMAP does not provide a native high-resolution panchromatic band. A synthetic PAN derived from Sentinel-2 multispectral imagery provides spatial guidance.
 
-```text
+The method aligns the two sensors geometrically, selects their common footprint, estimates a synthetic intensity from the hyperspectral cube using regression against degraded guidance, performs Gram–Schmidt decomposition, matches the gain and bias of the high-resolution guidance, and reconstructs the retained hyperspectral bands through inverse transformation on the finer grid. Reconstruction is chunked to manage memory. No neural-network training is required.
 
-                    ENMAP
-                      │
-                      ▼
-                Find/download
-                      │
-                      │
-SENTINEL-2 ───► Find/download
-                      │
-                      ▼
-                Preprocessing
-                      │
-          ┌───────────┴──────────┐
-          │                      │
-        EnMAP                   S2
-          │                      │
-          └───────────┬──────────┘
-                      ▼
-               Co-registration
-                      │
-                      ▼  
-            Common-area cropping
-                      │
-                      ▼  
-            Pansharpening stage 1
-                      │
-                      ▼  
-               Optional AOI crop
-                      │
-                      ▼  
-         Pansharpening reconstruction
-                      │
-                      ▼
-                 GeoTIFF/COG
-                      │
-                      ├──────────────► S3
-                      │
-                      ▼
-                  STAC Item
-                      │
-                      ▼
-                 STAC Catalog
+```mermaid
+flowchart TD
+    A[EnMAP L2A — 30 m] --> C[Preprocessing and co-registration]
+    B[Sentinel-2 L2A — 10 m] --> C
+    C --> D[Common footprint and synthetic PAN]
+    D --> E[GSA decomposition and PAN adjustment]
+    E --> F[Optional AOI crop]
+    F --> G[Chunked inverse reconstruction]
+    G --> H[10 m hyperspectral GeoTIFF / COG]
+    H --> I[Optional S3 and STAC publication]
+    D --> J[Optional reduced-resolution validation]
 ```
 
-## Data
+## Input data
 
-The workflow uses:
+| Source | Product | Native pixel spacing | Role |
+| --- | --- | --- | --- |
+| [EnMAP](https://www.enmap.org/) / DLR | Level-2A VNIR/SWIR | 30 m | Spectral information |
+| [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/) | Sentinel-2 Level-2A | 10 m guidance bands | Spatial information |
 
-* **EnMAP Level-2A (L2A) hyperspectral VNIR/SWIR** products at 30 m spatial resolution, retrieved from the DLR STAC catalogue.
-* **Sentinel-2  Level-2A (L2A)** multispectral imagery at 10 m spatial resolution, retrieved from the Copernicus Data Space Ecosystem (CDSE) STAC catalogue and used to provide the high-resolution spatial information for pansharpening.
+Use compatible acquisitions with sufficient overlap, limited cloud contamination and minimal temporal separation. Check registration, retained bands, radiometric scaling and valid-data masks before interpreting results. Data access and redistribution remain subject to provider terms.
 
 ## Installation
 
-Clone via:
+Run commands from this workflow directory.
+
 ```bash
-      git clone <repo>
+git clone https://github.com/mariadek/terravision-super-resolution.git
+cd terravision-super-resolution/enmap-pansharpening
+conda env create -f environment.yml
+conda activate pansharp
+python -m pip install -r requirements.txt
 ```
 
-1. Create a Python environment (conda):
-```bash
-      conda env create -f environment.yml
-      conda activate pansharpen
-```
-
-2. Install dependencies with pip
-```bash
-      pip install -r requirements.txt
-```
+The supplied [environment.yml](environment.yml) is a platform-specific environment export with build pins and a machine-specific prefix. It may require adaptation on other platforms. Docker is an alternative; exact cross-platform reproducibility has not been established.
 
 ## Authentication
 
-The workflow downloads data from the Copernicus Data Space Ecosystem (CDSE) and the DLR EOC GeoService. Both services require authentication.
+Register with [CDSE](https://dataspace.copernicus.eu/) and the [DLR EOC GeoService](https://sso.eoc.dlr.de/geoservice/selfservice/public/newuser?locale=en), verify the accounts and accept the applicable data terms. Provide credentials through environment variables. Docker Compose reads a local `.env` file in this directory:
 
-Credentials should be provided through environment variables and should not be stored directly in the source code or committed to Git.
-
-1. Copernicus Data Space Ecosystem (CDSE)
-
-Create a free CDSE account:
-
-   1. Go to the [Copernicus Data Space Ecosystem](https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/auth?client_id=account-console&redirect_uri=https%3A%2F%2Fidentity.dataspace.copernicus.eu%2Fauth%2Frealms%2FCDSE%2Faccount%2F%23%2Fpersonal-info&state=cea959f4-c939-4f39-bce0-a8757d65d783&response_mode=query&response_type=code&scope=openid&nonce=dc375623-e3cc-4a9a-9f98-40062ef5a9a7&code_challenge=Mm9RCZVAMuUcSbIxg74tyrOXFhJoQ9VC6VEN7EEtP_I&code_challenge_method=S256).
-   2. Click Register and create an account.
-   3. Verify your email address using the verification email sent by CDSE.
-   4. Use the email/username and password associated with your account as your CDSE credentials.
-
-For additional information, see the official CDSE registration documentation.
-
-2. DLR EOC GeoService
-
-Access to the required DLR products also requires a registered account.
-
-   1. Open the appropriate [DLR EOC GeoService registration page](https://sso.eoc.dlr.de/geoservice/selfservice/public/newuser?locale=en).
-   2. Complete the registration form using a valid email address.
-   3. Follow the verification link/instructions sent by email.
-   4. Accept the applicable data protection and license conditions.
-   5. Use the resulting username and password as your DLR credentials.
-
-See the DLR EOC GeoService Data Guide for additional information.
-
-3. Configure environment variables
-
-Before running the workflow, define the credentials as environment variables.
-
-Using a .env file
-
-If the project supports loading a .env file, create a file named .env in the project root:
-
-CDSE_USERNAME=your_cdse_username
-CDSE_PASSWORD=your_cdse_password
-DLR_USERNAME=your_dlr_username
-DLR_PASSWORD=your_dlr_password
-ICCS_USERNAME=your_iccs_username
-ICCS_PASSWORD=your_iccs_password
-
-Make sure .env is included in .gitignore:
-
-.env
-
-Important: Never commit usernames, passwords, access tokens, or other credentials to the repository.
-
-A .env.example file can be committed to show which variables are required without exposing credentials:
-
+```dotenv
 CDSE_USERNAME=
 CDSE_PASSWORD=
 DLR_USERNAME=
 DLR_PASSWORD=
 ICCS_USERNAME=
 ICCS_PASSWORD=
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+```
+
+ICCS and S3 credentials are relevant to configured publication services. Keep `.env` out of version control; never commit secrets. Standalone local validation does not require download or publication credentials.
 
 ## Usage
 
-### Python 
-Run with a custom configuration file:
+The input JSON contains an `aoi` GeoJSON Polygon or MultiPolygon and an optional `datetime` string (acquisition date or interval). See [La Zarza example](examples/La_Zarza_aoi.json). Bounding-box arrays are not accepted by the current entry point.
+
+### Python
 
 ```bash
-      python src/main.py --user_input ./examples/La_Zarza_aoi.json --config ./configs/config.yaml
+python src/main.py --user_input examples/La_Zarza_aoi.json --config configs/config.yaml
 ```
-Or run without specifying a configuration file:
-```bash
-      python src/main.py --user_input ./examples/La_Zarza_aoi.json
-```
-**Note**: The --config argument is optional.
+
+`--config` is optional and defaults to `configs/config.yaml`.
 
 ### Docker
+
+With Docker and the Compose plugin installed and `.env` configured:
+
 ```bash
-      USER_INPUT=examples/La_Zarza_aoi.json CONFIG=configs/config.yaml docker compose run --rm enmap_pansharp
+docker compose build enmap_pansharp
+USER_INPUT=examples/La_Zarza_aoi.json CONFIG_FILE=configs/config.yaml docker compose run --rm enmap_pansharp
 ```
+
+Pass `CONFIG_FILE` explicitly because Compose otherwise passes an empty configuration argument. The project directory is mounted at `/app`.
+
+## Configuration
+
+See [configs/config.yaml](configs/config.yaml).
+
+| Parameter | Default | Description |
+| --- | --- | --- |
+| `input.enmap_data_root` | `data/enmap/ENMAP_HSI_L2A` | EnMAP data directory |
+| `input.sen2_data_root` | `data/sentinel2/sentinel-2-l2a` | Sentinel-2 data directory |
+| `search.min_overlap` | 70 | Minimum overlap (%) |
+| `sentinel2_search.max_cloud_cover` | 20 | Maximum cloud cover (%) |
+| `sentinel2_search.max_time_difference_hours` | 1 | Acquisition matching tolerance (hours) |
+| `processing.crop_to_aoi` | true | Crop to requested AOI |
+| `pansharpening.chunk_size` | 128 | Reconstruction chunk size |
+| `pansharpening.padding_size` | 16 | Chunk padding |
+| `output_directory` | `outputs` | Local output directory |
+| `output_COG` | true | Cloud Optimized GeoTIFF output option |
+| `cleanup_data_tmp` | false | Temporary data cleanup option |
+| `storage.s3.enabled` | false | Optional S3 publication |
+| `stac.enabled` | false | Optional STAC publication |
+| `validation.enabled` | false | Optional reduced-resolution assessment |
+
+Keep publication disabled for local processing unless authorized to use the destination services.
+
 ## Outputs
 
-The primary output is a spatially enhanced **EnMAP hyperspectral product** with a target spatial resolution of **10 m**.
+The primary output is a georeferenced hyperspectral GeoTIFF on the 10 m guidance grid, with optional COG conversion. The reconstruction uses int16 conversion and carries wavelength and full width at half maximum (FWHM) metadata. Verify band order, scaling, no-data values, clipping and metadata before downstream spectral analysis. S3 and STAC publication are optional.
 
-## Evaluation
+## Scientific evaluation
 
-The quality of the pansharpened EnMAP products can be evaluated using complementary **spectral and spatial quality metrics** to assess both the preservation of hyperspectral information and the improvement in spatial detail.
+### Implemented reduced-resolution assessment
 
-Example evaluation metrics include:
+The [validator](src/validate_enmap.py) and [metric implementation](src/enmap_validation_metrics.py) support a Wald-style reduced-resolution experiment with a 3:1 scale ratio. No PyTorch or TorchMetrics dependency is required. Full-resolution QNR, RQNR and spectral/spatial QNR distortion are not implemented in this validator; full mode is explicitly rejected.
 
-* **Spectral Angle Mapper (SAM):** measures the spectral similarity between reference and reconstructed hyperspectral pixels. Lower values indicate better spectral preservation.
-* **ERGAS (Erreur Relative Globale Adimensionnelle de Synthèse):** measures the overall relative reconstruction error across spectral bands. Lower values indicate better reconstruction quality.
-* **Peak Signal-to-Noise Ratio (PSNR):** quantifies reconstruction quality based on the difference between reference and reconstructed imagery. Higher values indicate better performance.
-* **Structural Similarity Index (SSIM):** evaluates the preservation of spatial structure, contrast, and local image characteristics. Higher values indicate greater structural similarity.
-* **Correlation Coefficient (CC):** measures the correlation between reference and reconstructed spectral bands. Values closer to 1 indicate stronger agreement.
-* **Root Mean Square Error (RMSE):** measures the magnitude of reconstruction errors between reference and predicted data. Lower values indicate better agreement.
-
-Where high-resolution reference hyperspectral data are not available, evaluation can also be performed using **reduced-resolution experiments**, in which the original EnMAP data are spatially degraded and subsequently reconstructed to enable comparison against a known reference.
-
-## License
-
-This workflow is distributed under the same open-source license as the main TERRAVISION Super-Resolution repository. See the [`LICENSE`](../LICENSE) file for details.
-
-## Reduced-resolution validation only
-
-This validation update performs **only reduced-resolution assessment**, with
-RMSE, SAM, ERGAS and Q2n. It has no PyTorch or TorchMetrics dependency and does
-not run full-resolution QNR, spectral/spatial QNR distortion or RQNR.
-
-Install the add-on in the existing EnMAP environment:
-
-```bash
-pip install -r requirements-validation.txt
+```mermaid
+flowchart TD
+    A[Original EnMAP HS — 30 m] --> C[Degraded HS — 90 m]
+    B[Raw synthetic PAN — 10 m] --> D[Degraded PAN — 30 m]
+    C --> E[GSA reconstruction — 30 m]
+    D --> E
+    C --> F[Bilinear baseline — 30 m]
+    A --> G[Compare with original 30 m observations]
+    E --> G
+    F --> G
 ```
 
-### Run independently on local data
+Both inputs are degraded by a factor of three using a Gaussian filter (default sigma 1.5 source pixels, radius ceil(3 × sigma), reflective boundaries) followed by 3 × 3 block averaging. This is an assumed degradation operator, not a calibrated sensor modulation transfer function (MTF). Overlapping strip reads preserve filter support; no-data influence is masked.
+
+The common footprint is trimmed on the right and bottom to complete 3 × 3 cells on the original HS grid. The production GSA and reconstruction functions, including int16 conversion, reconstruct 30 m HS from 90 m HS and 30 m PAN. A bilinear baseline uses the same degraded HS input. All retained bands participate in reconstruction; a metric-only subset can be selected.
+
+### Run validation independently
 
 ```bash
+python -m pip install -r requirements-validation.txt
 python src/validate_enmap.py \
   --hs /path/retained_coregistered_EnMAP_30m.tif \
   --pan /path/raw_synthetic_PAN_10m.tif \
   --output-dir outputs/validation/site_scene
 ```
 
-No final 10m pansharpened image is needed. Use the original retained EnMAP
-bands and raw Sentinel-2-derived synthetic PAN after geometric alignment,
-not the orthogonalized HS or gain/bias-adjusted PAN. Inputs must share a CRS,
-a north-up 3x grid ratio and alignment to complete 10m cells. Registration is
-not silently inferred or corrected by validation.
+Use the original retained, co-registered HS cube and raw single-band synthetic PAN, not orthogonalized HS or gain/bias-adjusted PAN. Inputs must share a CRS, north-up grids, a 3:1 pixel-size ratio and alignment to complete fine-grid cells. The validator does not silently correct registration. No final 10 m product is needed.
 
-### Run automatically with the existing pipeline
+The existing GSA requires fully valid degraded inputs. Invalid pixels cause an unavailable result with a recorded reason rather than reflectance filling or independent per-tile fits. Select a valid source rectangle where necessary.
 
-Replace any previous validation block with:
+### Run validation within the production pipeline
+
+Set the following block in `configs/config.yaml`, install the validation dependencies and run the normal pipeline command:
 
 ```yaml
 validation:
@@ -218,63 +164,58 @@ validation:
   bands: null
 ```
 
-Then run the existing `src/main.py` command. The pipeline passes the original
-retained/coregistered 30m cube and raw 10m synthetic PAN to validation before
-removing temporary files. The validator does not assess the normal 10m output.
-The standalone command works without download/STAC/S3 credentials. Remove old
-`full`, `qnr_tile_size` and `--prediction` settings from validation commands;
-`--modes reduced` is optional. Full mode is explicitly rejected.
+The pipeline passes the retained/coregistered original cube and raw synthetic PAN before temporary-file cleanup. `border` excludes outer reference pixels; `metric_divisor` applies common radiometric scaling; `bands` accepts 1-based retained-band indices or null for all bands. Standalone equivalents are `--border`, `--metric-divisor`, `--degradation-sigma`, and `--bands`. `--modes reduced` is optional. Do not use legacy `full`, `qnr_tile_size` or `--prediction` settings.
 
-### Experimental setup and outputs
+### Implemented metrics
 
-The common footprint is selected on the original 30m grid and trimmed on its
-right/bottom edges to complete 3x3 cells. The HS and PAN are each degraded by
-3, producing **90m HS and 30m PAN inputs**. Degradation uses a Gaussian with
-sigma=1.5 source pixels (configurable), radius=ceil(3*sigma), reflective boundary
-padding and 3x3 block averaging. This is an assumed Wald-style operator, not a
-calibrated EnMAP MTF. Overlapping strip reads preserve filter support between
-strips; no-data influence is masked.
+| Metric | Interpretation | Desired direction |
+| --- | --- | --- |
+| RMSE | Per-band RMSE and arithmetic mean of band RMSEs, in source units divided by metric_divisor | Lower |
+| SAM | Mean spectral angle in degrees across valid nonzero spectra | Lower |
+| ERGAS | Whole-footprint relative reconstruction error, enhancement ratio fixed at 3 | Lower |
+| Q2n | Multiband quality index using sewar, averaged over complete valid 32 × 32 blocks | Higher (towards 1) |
 
-The existing repository GSA and reconstruction functions generate a **30m HS
-reconstruction** from the degraded inputs, including the production method's
-int16 conversion. It is compared with the original observed 30m cube. A
-bilinear interpolation baseline upsamples the same 90m HS to the reference
-30m grid. All retained bands participate in GSA; `bands` optionally restricts
-only the metric calculation, with 1-based retained-band indices. The default
-uses every retained band.
+RMSE, SAM and ERGAS statistics are pooled over valid reference pixels, not averaged over inference windows. Undefined scores are null; invalid or undefined Q2n blocks and incomplete edges are counted explicitly. Keep masks, scaling, band selection and degradation fixed for fair comparisons.
 
-The existing GSA method requires completely valid degraded input arrays. If
-there are invalid pixels, validation records an unavailable result and its
-reason; it does not fill missing reflectance or substitute independent
-per-tile GSA fits. Select a valid source rectangle for such scenes.
+### Validation outputs
 
-Metrics are calculated as follows:
+Each run creates a new directory (numbered suffix if the destination already exists), preserving previous results:
 
-* **RMSE:** per-band reconstruction error and arithmetic mean of band RMSEs,
-  in source units divided by the common `metric_divisor`.
-* **SAM:** mean spectral angle in degrees across valid, nonzero pixel spectra.
-* **ERGAS:** whole-footprint per-band MSE normalized by squared reference means,
-  with the enhancement ratio fixed at 3.
-* **Q2n:** sewar's multiband index averaged over complete valid 32x32 blocks.
-  Invalid/undefined blocks and incomplete edges are counted explicitly.
+```text
+outputs/validation/site_scene/
+├── metrics.json
+├── metrics.csv
+└── reduced/
+    ├── reference_30m.tif
+    ├── input_90m.tif
+    ├── guidance_30m.tif
+    ├── PANSHARP_*.TIF
+    └── bilinear_30m.tif
+```
 
-Error/SAM/ERGAS statistics are pooled across all valid reference pixels rather
-than averaged from inference windows. Undefined scores are null. `border`
-excludes outer pixels on the 30m reference grid. Keep evaluation bands,
-degradation, masks and radiometric scaling fixed between experiments. Results
-measure reconstruction at the observable **30m reference scale**, not independent
-accuracy of a native 10m product.
+`metrics.json` records input paths, band selection, common window, degradation settings, valid support, scores and unavailable-result reasons. `metrics.csv` records model and baseline multiband metrics and per-band RMSE. Reconstruction and baseline files are generated when valid inputs permit assessment. Validation rasters are experimental intermediates, not production products.
 
-Each run preserves earlier results by allocating a new numbered folder:
+### Recommended additional assessment
 
-* `metrics.json`: metrics, input paths, band selection, scale, source window,
-  degradation parameters, valid support and any unavailable-result reason.
-* `metrics.csv`: model/bilinear multiband scores and per-band RMSE.
-* `reduced/reference_30m.tif`: original observations used as the reference.
-* `reduced/input_90m.tif` and `reduced/guidance_30m.tif`: degraded inputs.
-* `reduced/PANSHARP_*.TIF`: reconstructed 30m hyperspectral cube.
-* `reduced/bilinear_30m.tif`: baseline reconstruction.
+Benchmark multiple independent sites and acquisition pairs; report GSA versus bilinear results, valid support and scene-level variability. Examine VNIR/SWIR performance separately, spectral profiles and absorption-feature depth/position for representative minerals, and spatial artifacts at edges and chunk boundaries. PSNR, SSIM and correlation may be added in future; they are not currently reported by the validator. Test numerical stability and metric behavior for constant bands, near-zero means and missing data.
 
-Progress bars cover degradation, metric calculation and the repository's
-chunked reconstruction. Validation GeoTIFFs are experimental intermediates,
-not additional production products.
+No numerical benchmark results are reported in this README. Reduced-resolution results quantify reconstruction at the observable 30 m reference scale, not independent accuracy of the 10 m product.
+
+## Reproducibility and limitations
+
+Record the Git commit, software versions, input scene identifiers and acquisition times, AOI, retained wavelengths, radiometric scaling, registration settings, configuration, degradation operator, masks and output metrics. Preserve the exact configuration and validation reports with each experiment.
+
+Sentinel-2 guidance has different spectral response functions and acquisition geometry from EnMAP. Temporal differences, clouds, shadows, registration errors and weak PAN correlation with SWIR bands can introduce spectral or spatial artifacts. A 10 m pixel grid does not establish 10 m effective hyperspectral resolution. Assess spectral fidelity before using products for mineral identification or quantitative analysis. The current environment export and Docker base image do not guarantee identical builds across platforms.
+
+## References and citation
+
+- [EnMAP mission](https://www.enmap.org/).
+- [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/).
+- Aiazzi et al. (2007), *Improving component substitution pansharpening through multivariate regression of MS + Pan data*, IEEE Transactions on Geoscience and Remote Sensing.
+- Wald et al. (1997), *Fusion of satellite images of different spatial resolutions: Assessing the quality of resulting images*, Photogrammetric Engineering & Remote Sensing.
+
+When using this software, cite the [TERRAVISION repository](https://github.com/mariadek/terravision-super-resolution) with the exact commit or release and acknowledge the original data providers and methods. Follow the project-level funding acknowledgement and applicable data citation requirements.
+
+## License and contributions
+
+Software is distributed under the repository's [MIT license](../LICENSE). Input data and third-party resources are subject to their own terms. Report reproducible issues through [GitHub Issues](https://github.com/mariadek/terravision-super-resolution/issues), including configuration and logs with credentials removed.
