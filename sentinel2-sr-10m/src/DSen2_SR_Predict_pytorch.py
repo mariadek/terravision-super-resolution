@@ -19,7 +19,7 @@ from torch.utils.data import Dataset, DataLoader
 torch.manual_seed(0)
 
 import logging
-logging.disable(logging.WARNING)
+logger = logging.getLogger(__name__)
 
 
 class ResidualBlock(nn.Module):
@@ -91,27 +91,42 @@ def validate_description(description):
 
     return description
 
-def mc_dropout_prediction(model, inputs, scale = '2x', uncertainty = False, num_samples = 1):
+def mc_dropout_prediction(model, inputs, scale='2x', uncertainty=False, num_samples=1):
+    """Return prediction mean and, optionally, sample standard deviation."""
+    expected = {'2x': 2, '6x': 3}
+    if scale not in expected or len(inputs) != expected[scale]:
+        raise ValueError('Invalid scale or number of input tensors')
+    if isinstance(num_samples, bool) or not isinstance(num_samples, int) or num_samples < 1:
+        raise ValueError('num_samples must be a positive integer')
+    if uncertainty and num_samples < 2:
+        raise ValueError('Uncertainty estimation requires at least two samples')
+    modes = [(module, module.training) for module in model.modules()]
+    try:
+        model.eval()
+        if uncertainty:
+            for module in model.modules():
+                if isinstance(module, (nn.Dropout, nn.Dropout1d, nn.Dropout2d, nn.Dropout3d)):
+                    module.train()
+        with torch.no_grad():
+            if not uncertainty:
+                return (model(*inputs),)
+            # Online moments avoid storing every prediction in GPU memory.
+            mean = None
+            m2 = None
+            for n in range(1, num_samples + 1):
+                prediction = model(*inputs)
+                if mean is None:
+                    mean = prediction.clone()
+                    m2 = torch.zeros_like(mean)
+                else:
+                    delta = prediction - mean
+                    mean = mean + delta / n
+                    m2 = m2 + delta * (prediction - mean)
+            return mean, (m2 / (num_samples - 1)).clamp_min(0).sqrt()
+    finally:
+        for module, mode in modes:
+            module.training = mode
 
-    if uncertainty:
-        model.train()
-
-    if scale == '2x':
-        preds = torch.stack([model(inputs[0], inputs[1]) for _ in range(num_samples)])
-
-    if scale == '6x':
-        preds = torch.stack([model(inputs[0], inputs[1], inputs[2]) for _ in range(num_samples)])
-
-    mean_prediction = preds.mean(dim = 0)
-
-    if uncertainty:
-        uncertainty_out = preds.std(dim=0)
-
-        return mean_prediction, uncertainty_out
-
-    return mean_prediction,
-
-    
 
 if __name__ == "__main__":
 
@@ -199,11 +214,11 @@ if __name__ == "__main__":
     sys.stdout.write("\n")
 
     driver = gdal.GetDriverByName('GTiff')
-    outdata = driver.Create(output_file, ds10.RasterXSize, ds10.RasterXSize, 12, gdal.GDT_UInt16)
+    outdata = driver.Create(output_file, ds10.RasterXSize, ds10.RasterYSize, 12, gdal.GDT_UInt16)
     outdata.SetGeoTransform(ds10.GetGeoTransform())
     outdata.SetProjection(ds10.GetProjection())
 
-    outdata_unc = driver.Create(output_uncertainty_file, ds10.RasterXSize, ds10.RasterXSize, 8, gdal.GDT_Float32)
+    outdata_unc = driver.Create(output_uncertainty_file, ds10.RasterXSize, ds10.RasterYSize, 8, gdal.GDT_Float32)
     outdata_unc.SetGeoTransform(ds10.GetGeoTransform())
     outdata_unc.SetProjection(ds10.GetProjection())
 
@@ -219,13 +234,13 @@ if __name__ == "__main__":
 
 
     model_2x = DSen2Net_2x()
-    x2_path = os.path.join('Training', 'Model_2x_lr0.0001_bs64_epochs150_2025-05-08_23:07:52', 'DSEN2_2x_model.pth')
+    x2_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'Training', 'Model_2x_lr0.0001_bs64_epochs150_2025-05-08_23:07:52', 'DSEN2_2x_model.pth')
     checkpoint = torch.load(x2_path, map_location=device, weights_only=True)
     model_2x.load_state_dict(checkpoint['model_state_dict'])
     model_2x.to(device)
 
     model_6x = DSen2Net_6x()
-    x6_path = os.path.join('Training', 'Model_6x_lr0.0001_bs64_epochs150_2025-05-08_10:54:34', 'DSEN2_x6_model.pth')
+    x6_path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'Training', 'Model_6x_lr0.0001_bs64_epochs150_2025-05-08_10:54:34', 'DSEN2_x6_model.pth')
     checkpoint = torch.load(x6_path, map_location=device, weights_only=True)
     model_6x.load_state_dict(checkpoint['model_state_dict'])
     model_6x.to(device)
@@ -263,11 +278,13 @@ if __name__ == "__main__":
         X60 = torch.from_numpy(data60_).unsqueeze(0).to(device)
 
         with torch.no_grad():
-            test_2X, uncertainty_2X = mc_dropout_prediction(model_2x, [X10, X20], 30, '2x')
-            test_6X, uncertainty_6X = mc_dropout_prediction(model_6x, [X10, X20, X60], 30, '6x')
+            test_2X, uncertainty_2X = mc_dropout_prediction(model_2x, [X10, X20], scale='2x', uncertainty=True, num_samples=30)
+            test_6X, uncertainty_6X = mc_dropout_prediction(model_6x, [X10, X20, X60], scale='6x', uncertainty=True, num_samples=30)
             data10  *= 2000
             test_2X *= 2000
             test_6X *= 2000
+            uncertainty_2X *= 2000
+            uncertainty_6X *= 2000
 
             test_2X = np.squeeze(test_2X, axis = 0)
             uncertainty_2X = np.squeeze(uncertainty_2X, axis = 0)
