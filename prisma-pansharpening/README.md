@@ -1,161 +1,187 @@
 # PRISMA Hyperspectral Pansharpening
 
-This directory contains the **PRISMA hyperspectral pansharpening workflow** developed within the **TERRAVISION Horizon Europe project**. The workflow enhances the spatial resolution of PRISMA hyperspectral imagery from **30 m to 5 m** by exploiting the high-spatial-resolution PRISMA panchromatic image acquired simultaneously with the hyperspectral image.
+Part of the [TERRAVISION Super-Resolution Workflows](../README.md), developed within the Horizon Europe TERRAVISION project.
+
+This workflow combines PRISMA Level-2A hyperspectral observations at nominal 30 m pixel spacing with the simultaneously acquired 5 m panchromatic (PAN) image to reconstruct a hyperspectral product on a 5 m grid. Sentinel-2 imagery supports geolocation correction. The workflow is intended to support mining and environmental Earth observation applications while retaining spectral information as far as possible.
 
 ## Methodology
 
-The workflow combines the spectral information contained in the **PRISMA hyperspectral data** with the higher-resolution spatial information provided by **PRISMA 5 m panchromatic band** using the **Gram-Schmidt Pan Sharpening** method.
+The implementation uses adaptive Gram–Schmidt component substitution, a classical data-fusion method rather than a trained neural network. The nominal spatial scale factor is 6.
 
-```text
+1. Prepare PRISMA VNIR/SWIR and PAN data and obtain suitable Sentinel-2 imagery for geolocation correction.
+2. Co-register imagery and crop to the common area.
+3. Downsample PAN to the hyperspectral grid and estimate synthetic intensity using least-squares regression on centered hyperspectral bands.
+4. Orthogonalize the centered hyperspectral bands with respect to the synthetic intensity and preceding Gram–Schmidt components.
+5. Adjust the high-resolution PAN mean and standard deviation to match the synthetic intensity.
+6. Optionally crop to the area of interest (AOI), interpolate the orthogonal components to the PAN grid, substitute the adjusted PAN intensity and invert the transform. Reconstruction supports padded spatial chunks.
+7. Export the reconstructed hyperspectral raster and optionally publish to S3 and STAC.
 
-                    PRISMA
-                      │
-                      ▼
-                Find/download manually
-                      │
-                      │
-SENTINEL-2 ───► Find/download
-                      │
-                      ▼
-                Preprocessing
-                      │
-          ┌───────────┴──────────┐
-          │                      │
-        PRISMA                   S2
-          │                      │
-          └───────────┬──────────┘
-                      ▼
-               Co-registration
-                      │
-                      ▼  
-            Common-area cropping
-                      │
-                      ▼  
-            Pansharpening stage 1
-                      │
-                      ▼  
-               Optional AOI crop
-                      │
-                      ▼  
-         Pansharpening reconstruction
-                      │
-                      ▼
-                 GeoTIFF/COG
-                      │
-                      ├──────────────► S3
-                      │
-                      ▼
-                  STAC Item
-                      │
-                      ▼
-                 STAC Catalog
+See [`src/pansharpening.py`](src/pansharpening.py) for the implementation.
+
+```mermaid
+flowchart TD
+    A[PRISMA L2A HS 30 m and PAN 5 m] --> C[Preprocessing and co-registration]
+    B[Sentinel-2 L2A geolocation reference] --> C
+    C --> D[Common-area crop]
+    D --> E[Synthetic intensity and Gram-Schmidt transform]
+    E --> F[PAN gain and bias adjustment]
+    F --> G[Optional AOI crop and inverse transform on 5 m grid]
+    G --> H[GeoTIFF / COG]
+    H -.-> I[Optional S3 and STAC publication]
 ```
 
-## Data
+## Input data
 
-The workflow uses:
+| Dataset | Nominal pixel spacing | Role |
+| --- | --- | --- |
+| PRISMA L2A VNIR/SWIR | 30 m | Hyperspectral information |
+| PRISMA PAN | 5 m | Spatial detail for fusion |
+| Sentinel-2 L2A | 10 m reference bands | Geolocation correction |
 
-* **PRISMA Level-2A (L2A) hyperspectral VNIR/SWIR** products at 30 m spatial resolution, retrieved from the PRISMA ASI service.
-* **Sentinel-2  Level-2A (L2A)** multispectral imagery at 10 m spatial resolution, retrieved from the Copernicus Data Space Ecosystem (CDSE) STAC catalogue and used to correct geolocation.
+Obtain PRISMA products manually from the [ASI PRISMA portal](https://prisma.asi.it/) and place them in the configured `input.prisma_directory` (default `data/PRISMA_RAW_DATA/`). Sentinel-2 data are retrieved through the [Copernicus Data Space Ecosystem](https://dataspace.copernicus.eu/). Access and redistribution are subject to the respective provider terms. Do not assume the software license covers satellite data.
 
 ## Installation
 
-Clone via:
+Run commands from the workflow directory:
+
 ```bash
-      git clone <repo>
+git clone https://github.com/mariadek/terravision-super-resolution.git
+cd terravision-super-resolution/prisma-pansharpening
+conda env create -f environment.yml
+conda activate pansharpen
+python -m pip install -r requirements.txt
 ```
 
-1. Create a Python environment (conda):
+Alternatively, install Docker and Docker Compose and build the supplied image:
+
 ```bash
-      conda env create -f environment.yml
-      conda activate pansharpen
+docker compose build prisma_pansharp
 ```
 
-2. Install dependencies with pip
-```bash
-      pip install -r requirements.txt
-```
+The environment and container specifications are provided, but dependencies are not fully locked. Exact cross-platform reproducibility has not been established.
 
 ## Authentication
 
-The workflow downloads data from the Copernicus Data Space Ecosystem (CDSE) and requires authentication.
+Register for CDSE access and configure credentials locally. ICCS and S3 credentials may also be needed when using the corresponding services.
 
-Credentials should be provided through environment variables and should not be stored directly in the source code or committed to Git.
-
-1. Copernicus Data Space Ecosystem (CDSE)
-
-Create a free CDSE account:
-
-   1. Go to the [Copernicus Data Space Ecosystem](https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/auth?client_id=account-console&redirect_uri=https%3A%2F%2Fidentity.dataspace.copernicus.eu%2Fauth%2Frealms%2FCDSE%2Faccount%2F%23%2Fpersonal-info&state=cea959f4-c939-4f39-bce0-a8757d65d783&response_mode=query&response_type=code&scope=openid&nonce=dc375623-e3cc-4a9a-9f98-40062ef5a9a7&code_challenge=Mm9RCZVAMuUcSbIxg74tyrOXFhJoQ9VC6VEN7EEtP_I&code_challenge_method=S256).
-   2. Click Register and create an account.
-   3. Verify your email address using the verification email sent by CDSE.
-   4. Use the email/username and password associated with your account as your CDSE credentials.
-
-For additional information, see the official CDSE registration documentation.
-
-2. Configure environment variables
-
-Before running the workflow, define the credentials as environment variables.
-
-Using a .env file
-
-If the project supports loading a .env file, create a file named .env in the project root:
-
-CDSE_USERNAME=your_cdse_username
-CDSE_PASSWORD=your_cdse_password
-ICCS_USERNAME=your_iccs_username
-ICCS_PASSWORD=your_iccs_password
-
-Make sure .env is included in .gitignore:
-
-.env
-
-Important: Never commit usernames, passwords, access tokens, or other credentials to the repository.
-
-A .env.example file can be committed to show which variables are required without exposing credentials:
-
+```dotenv
 CDSE_USERNAME=
 CDSE_PASSWORD=
 ICCS_USERNAME=
 ICCS_PASSWORD=
+AWS_ACCESS_KEY_ID=
+AWS_SECRET_ACCESS_KEY=
+```
+
+Store real credentials in an untracked `.env` file or inject them through a secure environment. Never commit secrets. For native execution, ensure the variables are exported or loaded by the application.
+
+**Docker configuration note:** the current `docker-compose.yml` references `.env.example`. Change that `env_file` entry locally to `.env` before running with real credentials. Keep `.env.example` free of secrets and ensure `.env` is ignored by Git.
+
+## Configuration
+
+Review [`configs/config.yaml`](configs/config.yaml) before execution.
+
+| Parameter | Repository default | Purpose |
+| --- | --- | --- |
+| `input.prisma_directory` | `data/PRISMA_RAW_DATA/` | Local PRISMA input directory |
+| `input.sen2_data_root` | `data/sentinel2/sentinel-2-l2a` | Sentinel-2 data location |
+| `search.min_overlap` | 70 | Minimum overlap search setting |
+| `search.max_cloud_cover` | 20 | Maximum cloud cover search setting |
+| `search.max_time_difference_hours` | 1 | Acquisition time difference limit |
+| `processing.crop_to_aoi` | `True` | Enable AOI cropping |
+| `processing.pansharpening.max_workers` | 2 | Worker configuration |
+| `output_directory` | `outputs` | Output directory |
+| `output_COG` | `True` | Enable COG output |
+| `cleanup_data_tmp` | `False` | Retain temporary data |
+| `storage.s3.enabled` | `True` | Enable S3 publication |
+| `stac.enabled` | `True` | Enable STAC publication |
+
+For local-only processing, copy the configuration to `configs/local.yaml` and set both `storage.s3.enabled` and `stac.enabled` to `False` while retaining the other settings. The default configuration targets project infrastructure and may require permissions unavailable to external users. The legacy `input.enmap_data_root` key is present in the current configuration; it is not a PRISMA input requirement established by the entry point.
 
 ## Usage
 
-### Python 
-Run with a custom configuration file:
+The entry point expects a JSON object containing both `aoi` and `prisma_scenes`. Use the supplied [`examples/La_Zarza_aoi.json`](examples/La_Zarza_aoi.json) as a starting point and verify that the listed PRISMA scenes are available locally.
+
+### Python
 
 ```bash
-      python src/main.py --user_input ./examples/La_Zarza_aoi.json --config ./configs/config.yaml
+python src/main.py --user_input examples/La_Zarza_aoi.json --config configs/local.yaml
 ```
-Or run without specifying a configuration file:
-```bash
-      python src/main.py --user_input ./examples/La_Zarza_aoi.json
-```
-**Note**: The --config argument is optional.
+
+The optional `--config` argument defaults to `configs/config.yaml`; use the local configuration above to avoid unintended external publication.
 
 ### Docker
+
+After preparing the local configuration and credential file:
+
 ```bash
-      USER_INPUT=examples/La_Zarza_aoi.json CONFIG=configs/config.yaml docker compose run --rm prisma_pansharp
+PRISMA_FILE=examples/La_Zarza_aoi.json CONFIG_FILE=configs/local.yaml docker compose run --rm prisma_pansharp
 ```
+
+Despite its name, `PRISMA_FILE` must point to the input JSON, not a PRISMA ZIP archive. The current Compose defaults should not be relied on: explicitly supply both variables.
+
 ## Outputs
 
-The primary output is a spatially enhanced **PRISMA hyperspectral product** with a target spatial resolution of **5 m**.
+The primary output is a reconstructed hyperspectral GeoTIFF on the PAN grid, with nominal 5 m pixel spacing. The reconstruction code writes float32 values, band descriptions, wavelength and full width at half maximum (FWHM) metadata, and uses the PAN CRS and transform. It declares zero as nodata; verify masks and valid zero-valued pixels before analysis. COG conversion and S3/STAC publication are configurable.
 
-## Evaluation
+## Scientific evaluation
 
-The quality of the pansharpened PRISMA products can be evaluated using complementary **spectral and spatial quality metrics** to assess both the preservation of hyperspectral information and the improvement in spatial detail.
+### Status
 
-Example evaluation metrics include:
+The following is a recommended validation protocol, not a report of completed experiments. Independent quantitative PRISMA benchmark results are not documented here.
 
-* **Spectral Angle Mapper (SAM):** measures the spectral similarity between reference and reconstructed hyperspectral pixels. Lower values indicate better spectral preservation.
-* **ERGAS (Erreur Relative Globale Adimensionnelle de Synthèse):** measures the overall relative reconstruction error across spectral bands. Lower values indicate better reconstruction quality.
-* **Peak Signal-to-Noise Ratio (PSNR):** quantifies reconstruction quality based on the difference between reference and reconstructed imagery. Higher values indicate better performance.
-* **Structural Similarity Index (SSIM):** evaluates the preservation of spatial structure, contrast, and local image characteristics. Higher values indicate greater structural similarity.
-* **Correlation Coefficient (CC):** measures the correlation between reference and reconstructed spectral bands. Values closer to 1 indicate stronger agreement.
-* **Root Mean Square Error (RMSE):** measures the magnitude of reconstruction errors between reference and predicted data. Lower values indicate better agreement.
+### Reduced-resolution validation
 
-Where high-resolution reference hyperspectral data are not available, evaluation can also be performed using **reduced-resolution experiments**, in which the original EnMAP data are spatially degraded and subsequently reconstructed to enable comparison against a known reference.
+When independent 5 m hyperspectral reference data are unavailable, use a Wald-style reduced-resolution experiment preserving the nominal 6:1 scale ratio:
 
-## License
+1. Select representative, co-registered PRISMA HS (30 m) and PAN (5 m) scenes and retain the original 30 m HS as reference.
+2. Low-pass filter and downsample HS from 30 m to 180 m and PAN from 5 m to 30 m. Document the degradation operator and its assumptions about sensor spatial response.
+3. Apply the same fusion method to the degraded pair to reconstruct HS on the 30 m grid.
+4. Compare against the original 30 m HS using a common valid-pixel mask, excluding clouds, invalid bands, nodata and affected borders.
+5. Compare against interpolation-only baselines, such as bilinear and bicubic interpolation, using the same inputs and masks.
+6. Repeat across independent scenes and report per-band and aggregate results, including VNIR/SWIR performance and variability across sites.
 
-This workflow is distributed under the same open-source license as the main TERRAVISION Super-Resolution repository. See the [`LICENSE`](../LICENSE) file for details.
+| Metric | Interpretation | Preferred direction |
+| --- | --- | --- |
+| SAM | Spectral angle between reconstructed and reference spectra | Lower |
+| ERGAS | Relative multispectral reconstruction error (scale ratio 6) | Lower |
+| RMSE | Radiometric reconstruction error | Lower |
+| PSNR | Reconstruction fidelity with documented data range | Higher |
+| SSIM | Structural similarity with documented data range | Higher |
+| CC | Per-band Pearson correlation | Closer to 1 |
+
+Report SAM units, reflectance scaling, valid band selection, masking and metric aggregation. Handle zero-norm spectra, constant bands and near-zero reference means explicitly. Include spectral profiles and absorption-feature comparisons for mining applications.
+
+### Full-resolution assessment
+
+At 5 m, assess consistency by degrading reconstructed HS back to the original 30 m grid, inspecting spectral distortion, spatial artifacts and PAN alignment. Such checks complement reduced-resolution validation but do not establish true 5 m hyperspectral accuracy. Independent high-resolution hyperspectral observations would be needed for direct reference-based validation.
+
+## Scientific limitations and known issues
+
+- The 5 m output grid does not establish an effective 5 m spectral resolving power. PAN-guided details are estimates rather than independent hyperspectral measurements.
+- PAN spectral coverage differs from the full VNIR/SWIR range. Detail injection can distort spectral signatures, especially outside the PAN response range.
+- Co-registration errors, clouds, temporal differences in Sentinel-2 reference imagery and invalid bands can affect results.
+- The current implementation requires numerical safeguards for zero PAN variance and near-zero Gram–Schmidt projection denominators. Inspect outputs for non-finite values and artifacts.
+- Some entry-point messages still refer to EnMAP; this is a known naming issue in the current PRISMA code.
+- No uncertainty calibration or independent full-resolution validation is claimed.
+
+## Reproducibility
+
+For each experiment, record the repository commit, input scene identifiers and acquisition times, AOI, configuration (without secrets), software versions, CRS and grid alignment, selected bands, masks, degradation parameters, baseline methods and metric results. Archive configurations and permissible derived outputs according to project data-management requirements.
+
+## References and citation
+
+- Laben, C. A. and Brower, B. V. (2000). *Process for enhancing the spatial resolution of multispectral imagery using pan-sharpening*. US Patent 6,011,875. [Reference](https://patents.google.com/patent/US6011875A/en).
+- Wald, L., Ranchin, T. and Mangolini, M. (1997). *Fusion of satellite images of different spatial resolutions: Assessing the quality of resulting images*. Photogrammetric Engineering & Remote Sensing, 63(6), 691–699.
+
+When using this workflow, cite the TERRAVISION repository and the specific release or commit used, alongside the relevant method and data-provider references. A release DOI is not asserted here.
+
+## License and project acknowledgement
+
+The software is distributed under the [MIT license](../LICENSE). Satellite data and third-party dependencies may have separate terms.
+
+This workflow is developed within the Horizon Europe TERRAVISION project. See the [main repository](../README.md) for project information and funding acknowledgement.
+
+## Support
+
+Report reproducible issues through the [repository issue tracker](https://github.com/mariadek/terravision-super-resolution/issues), including the commit, sanitized configuration, environment and relevant logs. Do not include credentials or restricted data.
