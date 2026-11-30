@@ -4,7 +4,7 @@ This directory contains the **Sentinel-2 Super Resolution (10m) workflow** devel
 
 ## Methodology
 
-This thermal sharpening workflow is based on the Data Mining Sharpener (DMS) approach proposed by [Gao et al., 2006](https://doi.org/10.3390/rs4113287). This method utilises SR Sentinel-2 L2A multispectral data as independent features, which are aggregated to match the native 1 km spatial resolution of Sentinel-3 LST data.
+The Sentinel-2 super-resolution model is based on the DSen2 architecture proposed by [Lanaras et al., 2018](https://doi.org/10.1016/j.isprsjprs.2018.09.018). A Monte-Carlo Drop Out is added to the DSen2 architecture in order to estimate uncertainty (optional).
 
 ```text
 
@@ -57,7 +57,7 @@ Clone via:
 
 ## Usage
 
-### Python 
+### Python
 ```bash
       python src/main.py --user_input ./examples/La_Zarza_aoi.json
 ```
