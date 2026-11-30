@@ -10,7 +10,7 @@ search:
   min_overlap: 70
 sentinel2_search:
   max_cloud_cover: 20
-  max_time_difference_hours: 1
+  max_time_difference_hours: 24
 
 sentinel2_download:
   download_full_sen2_item: False
@@ -42,7 +42,7 @@ stac:
 
 # Reduced-resolution assessment only; original 30m HS is the reference.
 validation:
-  enabled: false
+  enabled: True
   modes: [reduced]
   output_directory: "outputs/validation"
   border: 0

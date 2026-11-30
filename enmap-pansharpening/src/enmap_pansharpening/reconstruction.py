@@ -16,37 +16,13 @@ DEFAULT_CHUNK_SIZE = 128
 DEFAULT_PADDING = 16
 DEFAULT_SCALE_RATIO = 3
 
-def to_int16(data: np.ndarray) -> np.ndarray:
-    """
-    Convert reconstructed hyperspectral data to int16.
-
-    - Replace NaN and infinite values with NODATA.
-    - Round valid floating-point values.
-    - Clip values to the int16 range.
-    - Preserve NODATA.
-    """
-    info = np.iinfo(np.int16)
-
+def to_int16(data):
     data = np.asarray(data, dtype=np.float64)
-
     invalid = ~np.isfinite(data) | (data == NODATA)
-
-    data = np.nan_to_num(
-        data,
-        nan=NODATA,
-        posinf=info.max,
-        neginf=NODATA,
-    )
-
-    data = np.clip(
-        np.rint(data),
-        info.min,
-        info.max,
-    )
-
-    data[invalid] = NODATA
-
-    return data.astype(np.int16)
+    rounded = np.rint(np.where(invalid, 0, data))
+    clipped = np.clip(rounded, -32767, 32767)
+    clipped[invalid] = NODATA
+    return clipped.astype(np.int16)
 
 def read_reconstruction_inputs(
     hs_path: Path,
@@ -84,7 +60,7 @@ def create_output_path(
     hs_path: Path,
     output_dir: Path,
 ) -> Path:
-    """Create output path for the final pansharpened product."""
+    """Create the final EnMAP pansharpened product path."""
 
     hs_path = Path(hs_path)
     output_dir = Path(output_dir)
@@ -96,7 +72,8 @@ def create_output_path(
 
     stem = (
         hs_path.stem
-        .replace("_ORTHO_CROPPED", "")
+        .replace("_ortho", "")
+        .replace("_ORTHO", "")
         .replace("_COG", "")
     )
 
@@ -284,8 +261,6 @@ def process_chunk(
     if pan_subset.size == 0:
         return
 
-    if np.all(pan_subset == 0):
-        return
 
     reconstructed = reconstruct_hyperspectral(
         hs_subset,
@@ -465,9 +440,19 @@ def reconstruct_single_image(
         pan_adjusted_file,
     )
 
-    output_path = create_output_path(
-        hs_ortho_file, output_dir
-    )
+    if not isinstance(scale_ratio, int) or scale_ratio <= 0:
+        raise ValueError("scale_ratio must be a positive integer")
+    if chunk_size <= 0 or padding < 0:
+        raise ValueError("Invalid chunk size or padding")
+    with rasterio.open(hs_ortho_file) as hs, rasterio.open(pan_adjusted_file) as pan:
+        if hs.crs is None or hs.crs != pan.crs:
+            raise ValueError("HS/PAN CRS mismatch")
+        if (pan.height, pan.width) != (hs.height * scale_ratio, hs.width * scale_ratio):
+            raise ValueError("HS/PAN dimensions do not match sharpening ratio")
+        expected = hs.transform * rasterio.Affine.scale(1 / scale_ratio)
+        if not np.allclose(tuple(expected), tuple(pan.transform), rtol=0, atol=1e-6):
+            raise ValueError("HS/PAN grids are not aligned")
+    output_path = create_output_path(hs_ortho_file, output_dir)
 
     number_of_bands = hs_data.shape[2]
 

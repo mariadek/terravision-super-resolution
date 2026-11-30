@@ -9,6 +9,8 @@ from enmap_pansharpening.utils.utils import find_band, bbox_hash
 from enmap_pansharpening.download.models import PreprocessedPair
 from enmap_pansharpening.preprocessing.crop import get_raster_footprint, get_max_rectangle, crop_geotiff_by_bbox, polygon_to_bbox, bbox_intersection
 
+from enmap_pansharpening.preprocessing.crop import crop_aligned_pair
+
 logger = logging.getLogger(__name__)
 
 def coregistration(
@@ -105,15 +107,9 @@ def crop(
         f"{pair.sentinel2_pan_path.suffix}"
     )
 
-    crop_geotiff_by_bbox(
-        pair.enmap_path,
-        enmap_cropped,
-        overlap_bbox,
-    )
-    crop_geotiff_by_bbox(
-        pair.sentinel2_pan_path,
-        sentinel2_cropped,
-        overlap_bbox,
+    overlap_bbox = crop_aligned_pair(
+        pair.enmap_path, pair.sentinel2_pan_path,
+        enmap_cropped, sentinel2_cropped, overlap_bbox, ratio=3,
     )
 
     cropped_pair = PreprocessedPair(
@@ -209,22 +205,16 @@ def crop_aoi(image_pair, aoi_polygon, over_bbox):
     h = bbox_hash(aoi_bbox_wgs84)
 
     # 6. Generate EnMAP output path
-    enmap_cropped_path = (
-        enmap_image.parent
-        / (
-            enmap_image.name.replace(
-                "COREGISTERED_CROPPED_ortho.TIF",
-                f"{h}.TIF"
-            )
-        )
+    enmap_stem = enmap_image.stem.removesuffix("_ortho")
+
+    enmap_cropped_path = enmap_image.with_name(
+        f"{enmap_stem}_aoi_{h}.TIF"
     )
 
-    # 7. Crop EnMAP
-    crop_geotiff_by_bbox(
-        enmap_image,
-        enmap_cropped_path,
-        aoi_bbox
+    sen2_cropped_path = sen2_image.with_name(
+        f"{sen2_image.stem}_aoi_{h}{sen2_image.suffix}"
     )
+
 
     # 8. Generate Sentinel-2 output path
     sen2_cropped_path = (
@@ -236,11 +226,9 @@ def crop_aoi(image_pair, aoi_polygon, over_bbox):
     )
 
     # 9. Crop Sentinel-2
-    crop_geotiff_by_bbox(
-        sen2_image,
-        sen2_cropped_path,
-        aoi_bbox
-    )
+    sen2_cropped_path = sen2_image.with_name(f"{sen2_image.stem}_aoi_{h}{sen2_image.suffix}")
+    crop_aligned_pair(enmap_image, sen2_image, enmap_cropped_path,
+                      sen2_cropped_path, aoi_bbox, ratio=3)
 
     return [
         enmap_cropped_path,

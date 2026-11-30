@@ -25,47 +25,50 @@ class PansharpeningResult:
     coeffs: np.ndarray
 
 def alpha_estimation(a, imageHR0):
-    
-    IHc = imageHR0.reshape((imageHR0.shape[0]*imageHR0.shape[1],1), order='F')
-    ILRc = a.reshape((a.shape[0]*a.shape[1], a.shape[2]),order='F')
-    alpha = np.linalg.lstsq(ILRc,IHc)
-    alpha = alpha[0]
-    
-    return alpha
+    a = np.asarray(a, dtype=np.float64)
+    imageHR0 = np.asarray(imageHR0, dtype=np.float64)
+    if not np.isfinite(a).all() or not np.isfinite(imageHR0).all():
+        raise ValueError("Least-squares inputs must be finite")
+    if a.ndim != 3 or imageHR0.shape != a.shape[:2]:
+        raise ValueError("Incompatible least-squares input shapes")
+    design = a.reshape(-1, a.shape[2], order="F")
+    target = imageHR0.reshape(-1, 1, order="F")
+    return np.linalg.lstsq(design, target, rcond=None)[0]
 
 def orthogonalize_hyperspectral(HS, I):
+    HS = np.asarray(HS, dtype=np.float64)
+    I = np.asarray(I, dtype=np.float64)
+    if HS.ndim != 3 or I.shape != HS.shape[:2] or not HS.size:
+        raise ValueError("Incompatible or empty HS/intensity arrays")
+    if not np.isfinite(HS).all() or not np.isfinite(I).all():
+        raise ValueError("HS and intensity must be finite")
     H, W, B = HS.shape
-    HS_flat = HS.reshape(-1, B)  # (N, B)
-    I_flat = I.flatten()         # (N,)
-
-    means = np.mean(HS_flat, axis=0)
-    HS_centered = HS_flat - means  # (N, B)
-
-    HS_orth = np.zeros_like(HS_centered)
-    basis = []
-    proj_coeffs = []
-
+    flat = HS.reshape(-1, B)
+    intensity = I.ravel()
+    means = flat.mean(axis=0)
+    centered = flat - means
+    orth = np.zeros_like(centered)
+    coeffs = []
+    # Relative tolerance: suppress projections onto numerically null bases.
+    tol = 1e-12
+    reference = max(np.linalg.norm(centered, axis=0).max(), np.linalg.norm(intensity))
+    def projection(v, basis):
+        norm = np.linalg.norm(basis)
+        if norm == 0 or norm <= tol * reference:
+            return 0.0
+        return float(np.dot(v, basis / norm) / norm)
     for b in range(B):
-        v = HS_centered[:, b].copy()
-
-        # Transform coeff with Panchromatic
-        coeff_I = np.dot(v, I_flat) / np.dot(I_flat, I_flat) 
-        v = v - coeff_I * I_flat
-
-        coeffs_prev = []
-        for prev in basis:
-            coeff = np.dot(v, prev) / np.dot(prev, prev)
-            v = v - coeff * prev
-            coeffs_prev.append(coeff)
-
-        HS_orth[:, b] = v
-        basis.append(v)
-        proj_coeffs.append({
-            "coeff_I": coeff_I,
-            "coeffs_prev": coeffs_prev
-        })
-
-    return HS_orth.reshape(H, W, B), means, proj_coeffs
+        v = centered[:, b].copy()
+        ci = projection(v, intensity)
+        v -= ci * intensity
+        previous = []
+        for j in range(b):
+            c = projection(v, orth[:, j])
+            v -= c * orth[:, j]
+            previous.append(c)
+        orth[:, b] = v
+        coeffs.append({"coeff_I": ci, "coeffs_prev": previous})
+    return orth.reshape(H, W, B), means, coeffs
 
 
 def read_hs_file(hs_file_path):
@@ -121,6 +124,8 @@ def calculate_synthetic_intensity(
 ):
     """Calculate the synthetic PAN/intensity image."""
 
+    HS = np.asarray(HS, dtype=np.float64)
+    PAN = np.asarray(PAN, dtype=np.float64)
     r_im, c_im, _ = HS.shape
 
     # Downsample PAN to HS resolution
@@ -187,14 +192,21 @@ def orthogonalize_hs(
 
 
 def adjust_pan(PAN, I):
-    """Gain and bias adjust the high-resolution PAN."""
-
-    gain = np.std(I) / np.std(PAN)
+    """Match PAN statistics; reject scenes without usable spatial guidance."""
+    PAN = np.asarray(PAN, dtype=np.float64)
+    I = np.asarray(I, dtype=np.float64)
+    if not PAN.size or not I.size or not np.isfinite(PAN).all() or not np.isfinite(I).all():
+        raise ValueError("PAN and intensity must be nonempty and finite")
+    pan_std = np.std(PAN)
+    intensity_std = np.std(I)
+    if pan_std <= 1e-12 * np.max(np.abs(PAN)) or intensity_std <= 1e-12 * np.max(np.abs(I)):
+        raise ValueError("Constant or nearly constant PAN/intensity: sharpening is undefined")
+    gain = intensity_std / pan_std
     bias = np.mean(I) - np.mean(PAN) * gain
-
-    PAN_adjusted = PAN * gain + bias
-
-    return PAN_adjusted, gain, bias
+    adjusted = PAN * gain + bias
+    if not np.isfinite(adjusted).all():
+        raise ValueError("Nonfinite adjusted PAN")
+    return adjusted, gain, bias
 
 
 def save_single_band(
@@ -292,7 +304,7 @@ def get_scaled_slice(subset, ratio):
 
 def invert_orthogonalization(HS_orth, means, proj_coeffs, I_flat):
     H, W, B = HS_orth.shape
-    HS_orth_flat = HS_orth.reshape(-1, B)
+    HS_orth_flat = np.asarray(HS_orth, dtype=np.float64).reshape(-1, B)
     reconstructed = np.zeros_like(HS_orth_flat)
 
     for b in range(B):
