@@ -15,9 +15,9 @@ logger = logging.getLogger(__name__)
 
 
 def main(user_input_path: str, config_path: str) -> None:
-    """Run the TERRAVISION EnMAP Pansharpening Pipeline."""
+    """Run the TERRAVISION PRISMA Pansharpening Pipeline."""
 
-    logger.info("Starting TERRAVISION EnMAP Pansharpening Pipeline")
+    logger.info("Starting TERRAVISION PRISMA Pansharpening Pipeline")
 
     # Load user-provided input
     logger.info("Loading user input from: %s", user_input_path)
@@ -63,7 +63,7 @@ def main(user_input_path: str, config_path: str) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(
-        description="TERRAVISION EnMAP Pansharpening Pipeline"
+        description="TERRAVISION PRISMA Pansharpening Pipeline"
     )
 
     parser.add_argument(

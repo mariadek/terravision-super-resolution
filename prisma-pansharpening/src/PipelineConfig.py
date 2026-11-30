@@ -408,49 +408,8 @@ class PipelineConfig:
             f"{hs_path.stem}_CROPPED.tif"
         )
 
-        # ---------------------------------------------------------
-        # Crop PAN
-        # ---------------------------------------------------------
-
-        if pan_cropped_path.exists():
-            logger.info(
-                "Cropped PAN image already exists. "
-                "Skipping crop: %s",
-                pan_cropped_path,
-            )
-        else:
-            prisma_crop.crop_geotiff_by_bbox(
-                str(pan_path),
-                str(pan_cropped_path),
-                over_bbox,
-            )
-
-            logger.info(
-                "Cropped PAN image created: %s",
-                pan_cropped_path,
-            )
-
-        # ---------------------------------------------------------
-        # Crop hyperspectral image
-        # ---------------------------------------------------------
-
-        if hs_cropped_path.exists():
-            logger.info(
-                "Cropped hyperspectral image already exists. "
-                "Skipping crop: %s",
-                hs_cropped_path,
-            )
-        else:
-            prisma_crop.crop_geotiff_by_bbox(
-                str(hs_path),
-                str(hs_cropped_path),
-                over_bbox,
-            )
-
-            logger.info(
-                "Cropped hyperspectral image created: %s",
-                hs_cropped_path,
-            )
+        over_bbox = prisma_crop.crop_aligned_pair(
+            hs_path, pan_path, hs_cropped_path, pan_cropped_path, over_bbox)
 
         return (
             str(pan_cropped_path),
@@ -460,7 +419,7 @@ class PipelineConfig:
 
     def pansharpen_1st_stage(self, pan_path, hs_path):
         """
-        Perform EnMAP pansharpening.
+        Perform PRISMA pansharpening.
 
         Args:
             images: Preprocessed images.
@@ -666,49 +625,8 @@ class PipelineConfig:
             f"{pan_image.stem}_AOI_{h}{pan_image.suffix}"
         )
 
-        # ---------------------------------------------------------
-        # Crop hyperspectral image
-        # ---------------------------------------------------------
-
-        if hs_cropped_path.exists():
-            logger.info(
-                "AOI-cropped hyperspectral image already exists. "
-                "Skipping crop: %s",
-                hs_cropped_path,
-            )
-        else:
-            prisma_crop.crop_geotiff_by_bbox(
-                hs_image,
-                hs_cropped_path,
-                aoi_bbox,
-            )
-
-            logger.info(
-                "AOI-cropped hyperspectral image created: %s",
-                hs_cropped_path,
-            )
-
-        # ---------------------------------------------------------
-        # Crop panchromatic image
-        # ---------------------------------------------------------
-
-        if pan_cropped_path.exists():
-            logger.info(
-                "AOI-cropped panchromatic image already exists. "
-                "Skipping crop: %s",
-                pan_cropped_path,
-            )
-        else:
-            prisma_crop.crop_geotiff_by_bbox(
-                pan_image,
-                pan_cropped_path,
-                aoi_bbox,
-            )
-
-            logger.info(
-                "AOI-cropped panchromatic image created: %s",
-                pan_cropped_path,
-            )
+        aoi_bbox = prisma_crop.crop_aligned_pair(
+            hs_image, pan_image, hs_cropped_path, pan_cropped_path, aoi_bbox)
 
         return hs_cropped_path, pan_cropped_path, aoi_bbox
         
@@ -821,8 +739,30 @@ class PipelineConfig:
             # Step 6. Crop Images
             pan_cropped_path, hs_cropped_path, over_bbox = self.crop(coregistered_pan_path, coregistered_hs_path)
 
+            # Optional reduced-resolution assessment uses ORIGINAL retained HS
+            # and raw PAN, before orthogonalization or gain/bias adjustment.
+            validation = config.get('validation', {})
+            if validation.get('enabled', False):
+                from validate_prisma import run_files
+                validation_hs = Path(hs_cropped_path)
+                validation_pan = Path(pan_cropped_path)
+                if self.crop_to_aoi:
+                    validation_hs, validation_pan, _ = self.crop_aoi(
+                        validation_hs, validation_pan, aoi, over_bbox)
+                run_files(
+                    validation_hs, validation_pan,
+                    output_dir=Path(validation.get('output_directory', 'outputs/validation')) / Path(prisma_file).stem,
+                    modes=validation.get('modes', ['reduced']),
+                    border=validation.get('border', 0),
+                    metric_divisor=validation.get('metric_divisor', 1),
+                    degradation_sigma=validation.get('degradation_sigma', 1.5),
+                    bands=validation.get('bands'),
+                )
+
             # Step 7. 1st Stage Pansharpening
             hs_ortho_path, pan_adjusted_path, means, coeffs = self.pansharpen_1st_stage(pan_cropped_path, hs_cropped_path)
+
+            hs_cropped_path, pan_cropped_path = hs_ortho_path, pan_adjusted_path
 
             # Step 8. Crop to AOI
             if self.crop_to_aoi: 

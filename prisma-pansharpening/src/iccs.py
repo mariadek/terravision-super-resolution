@@ -11,7 +11,7 @@ from tqdm import tqdm
 from dotenv import load_dotenv
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-load_dotenv(PROJECT_ROOT / ".env.example")
+load_dotenv(PROJECT_ROOT / ".env")
 
 ICCS_STAC_URL = "https://platform-eo.iccs.gr/stac/" # STAC_ROOT
 
@@ -99,8 +99,8 @@ class ICCSSTAC:
     """
 
     def __init__(self):
-        self.username = os.environ["ICCS_STAC_USRNAME"]
-        self.password = os.environ["ICCS_STAC_PASSWRD"]
+        self.username = os.environ["ICCS_STAC_USERNAME"]
+        self.password = os.environ["ICCS_STAC_PASSWORD"]
         self.auth = KeycloakAuth(self.username, self.password)
 
     def search(self, collection, aoi_geojson, ids=None, datetime=None, query=None):

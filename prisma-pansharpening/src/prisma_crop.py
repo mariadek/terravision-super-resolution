@@ -160,7 +160,7 @@ def crop_geotiff_by_bbox(input_path, output_path, bbox, wavelength_sel = None, f
 
     with rasterio.open(input_path) as src:
         # Create window from bbox
-        window = from_bounds(*bbox, transform=src.transform)
+        window = from_bounds(*bbox, transform=src.transform).round_offsets().round_lengths()
 
         # Read data
         data = src.read(window=window)
@@ -183,6 +183,7 @@ def crop_geotiff_by_bbox(input_path, output_path, bbox, wavelength_sel = None, f
         # Write output
         with rasterio.open(output_path, "w", **profile) as dst:
             dst.write(data)
+            dst.update_tags(**src.tags())
 
             if wavelength_sel:
                 dst.update_tags(
@@ -230,3 +231,50 @@ def polygon_to_bbox(polygon, target_crs):
     geom_projected = transform(transformer.transform, geom)
 
     return geom.bounds, geom_projected.bounds
+
+
+def crop_aligned_pair(hs_path, pan_path, hs_output, pan_output, bbox, ratio=6):
+    """Crop both rasters to complete HS cells on a shared grid, without resampling."""
+    import math
+    from rasterio.windows import Window, from_bounds, bounds
+    with rasterio.open(hs_path) as hs, rasterio.open(pan_path) as pan:
+        if hs.crs is None or hs.crs != pan.crs:
+            raise ValueError("HS/PAN CRS mismatch")
+        for ds in (hs, pan):
+            t = ds.transform
+            if abs(t.b)>1e-9 or abs(t.d)>1e-9 or t.a<=0 or t.e>=0:
+                raise ValueError("Expected north-up HS/PAN grids")
+        if not np.allclose([hs.transform.a, hs.transform.e], [pan.transform.a*ratio, pan.transform.e*ratio], atol=1e-6, rtol=0):
+            raise ValueError(f"HS/PAN pixel sizes do not match ratio {ratio}: {hs.res}, {pan.res}")
+        common = bbox_intersection(bbox, hs.bounds)
+        common = bbox_intersection(common, pan.bounds) if common else None
+        if common is None:
+            raise ValueError("No common HS/PAN extent")
+        w = from_bounds(*common, transform=hs.transform)
+        x,y = math.ceil(w.col_off-1e-7), math.ceil(w.row_off-1e-7)
+        r,b = math.floor(w.col_off+w.width+1e-7), math.floor(w.row_off+w.height+1e-7)
+        if r<=x or b<=y:
+            raise ValueError("Overlap contains no complete HS cells")
+        hw = Window(x,y,r-x,b-y)
+        extent = bounds(hw, hs.transform)
+        pw = from_bounds(*extent, transform=pan.transform)
+        vals = np.array([pw.col_off,pw.row_off,pw.width,pw.height])
+        if not np.allclose(vals,np.rint(vals),atol=1e-5,rtol=0):
+            raise ValueError(f"Fractional HS/PAN grid offset: {vals}; align coregistered grids before cropping")
+        pw = Window(*map(int,np.rint(vals)))
+        if (pw.width,pw.height)!=(hw.width*ratio,hw.height*ratio):
+            raise ValueError("Unexpected aligned window dimensions")
+        for src,win,out in ((hs,hw,hs_output),(pan,pw,pan_output)):
+            data=src.read(window=win)
+            if data.shape[1:]!=(win.height,win.width):
+                raise ValueError("Crop window outside raster")
+            profile=src.profile.copy()
+            profile.update(width=int(win.width),height=int(win.height),transform=src.window_transform(win),compress="lzw",tiled=True,blockxsize=256,blockysize=256)
+            with rasterio.open(out,"w",**profile) as dst:
+                dst.write(data)
+                dst.write_mask(src.dataset_mask(window=win))
+                dst.update_tags(**src.tags())
+                for i,desc in enumerate(src.descriptions,1):
+                    if desc is not None: dst.set_band_description(i,desc)
+                    dst.update_tags(i,**src.tags(i))
+        return extent

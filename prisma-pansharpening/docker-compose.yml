@@ -26,4 +26,4 @@ services:
 
     entrypoint: ["python", "src/main.py"]
 
-    command: ["--user_input", "${PRISMA_FILE:-PRISMA_FILE.zip}", "--config", "${CONFIG_FILE:-}"]
+    command: ["--user_input", "${PRISMA_FILE:-examples/La_Zarza_aoi.json}", "--config", "${CONFIG_FILE:-configs/config.yaml}"]

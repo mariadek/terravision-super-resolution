@@ -27,8 +27,8 @@ RUN pip install --no-cache-dir "arosics>=1.3.0"
 WORKDIR /app
 
 # Install your Python dependencies
-COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+COPY requirements.txt requirements-validation.txt ./
+RUN pip install --no-cache-dir -r requirements.txt -r requirements-validation.txt
 
 # Copy application source
 COPY src/ ./src/
