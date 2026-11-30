@@ -152,7 +152,6 @@ activemq-data/
 
 # Environments
 .env
-.env.example
 .envrc
 .venv
 env/
@@ -224,3 +223,10 @@ tmp/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local secrets and generated workflow artifacts
+.env.*
+!.env.example
+*.SAFE/
+
+*.py[cod]
