@@ -53,17 +53,11 @@ class PipelineConfig:
 
         self.ICCS_STAC_URL = "https://platform-eo.iccs.gr/stac"
 
-        session = boto3.Session(
-            aws_access_key_id=os.environ["AWS_ACCESS_KEY_ID"],
-            aws_secret_access_key=os.environ["AWS_SECRET_ACCESS_KEY"],
-                )
-
-
-        self.s3_client = session.client(
-            "s3",
-            endpoint_url="https://platform-eo-storage.iccs.gr",
-        )
-        
+        self.s3_client = None
+        if config['storage']['s3']['enabled']:
+            self.s3_client = boto3.Session().client(
+                "s3", endpoint_url="https://platform-eo-storage.iccs.gr"
+            )
 
         # ---------------------------------------------------------
         # Data repository configuration
@@ -287,7 +281,7 @@ class PipelineConfig:
             Pipeline results.
         """
 
-        logger.info("Starting pipeline - TERRAVISION EnMAP Pansharpening")
+        logger.info("Starting pipeline - TERRAVISION Sentinel-3 LST Thermal Sharpening")
         outputs = []
         failures = []
 
@@ -327,7 +321,7 @@ class PipelineConfig:
 
         sen3_scenes = scene_search.search_sentinel3_images(sen2sr_scenes, aoi, sentinel3_downloader, self.max_cloud_cover, self.overlap_percentage, self.max_time_difference)
         if not sen3_scenes:
-            logger.warning("No Sentinel-3 images found for the retrieved EnMAP images")
+            logger.warning("No Sentinel-3 images found for the retrieved Sentinel-2 SR images")
             return None
 
         best_sen3_scenes = scene_search.get_best_by_scene(sen2sr_scenes, sen3_scenes)
@@ -451,7 +445,7 @@ class PipelineConfig:
                             "Cleaning temporary processing files..."
                         )
 
-                        self.housekeeping(self.data_directory)
+                        self.housekeeping()
 
                     except Exception:
                         logger.exception(

@@ -70,7 +70,7 @@ class DecisionTreeSharpener:
         linearRegressionExtrapolationRatio=0.25,
         regressorOpt=None,
         baggingRegressorOpt=None,
-        scaleFactor=100,
+        scaleFactor=None,
         predictionWorkers=None,
     ):
         self.highResFile = highResFile
@@ -97,9 +97,8 @@ class DecisionTreeSharpener:
 
         self.regressorOpt = dict(regressorOpt or {})
         self.baggingRegressorOpt = dict(baggingRegressorOpt or {})
-        self.scaleFactor = int(scaleFactor)
-
-        if self.scaleFactor <= 0:
+        self.scaleFactor = scaleFactor
+        if scaleFactor is not None and (int(scaleFactor) != scaleFactor or scaleFactor <= 0):
             raise ValueError("scaleFactor must be a positive integer.")
 
         # Parallel spatial prediction. A conservative automatic default avoids
@@ -146,10 +145,15 @@ class DecisionTreeSharpener:
 
     @staticmethod
     def _read_band_window(bands, xoff, yoff, xsize, ysize):
-        arrays = [
-            bands[name].ReadAsArray(xoff, yoff, xsize, ysize).astype(np.float32)
-            for name in FEATURE_ORDER
-        ]
+        arrays = []
+        for name in FEATURE_ORDER:
+            band = bands[name]
+            array = band.ReadAsArray(xoff, yoff, xsize, ysize).astype(np.float32)
+            nodata = band.GetNoDataValue()
+            if nodata is not None:
+                array[array == nodata] = np.nan
+            array[~np.isfinite(array)] = np.nan
+            arrays.append(array)
         return np.stack(arrays, axis=-1)
 
     def _quality_mask(self, quality_data):
@@ -191,6 +195,27 @@ class DecisionTreeSharpener:
     # Training
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _check_grids(hr, lr, hr_mask, lr_mask):
+        from osgeo import osr
+        def same_crs(a, b):
+            x, y = osr.SpatialReference(), osr.SpatialReference()
+            if not a.GetProjection() or not b.GetProjection():
+                return False
+            x.ImportFromWkt(a.GetProjection())
+            y.ImportFromWkt(b.GetProjection())
+            return bool(x.IsSame(y))
+        for image, mask in ((hr, hr_mask), (lr, lr_mask)):
+            if (image.RasterXSize, image.RasterYSize) != (mask.RasterXSize, mask.RasterYSize) or not same_crs(image, mask) or not np.allclose(image.GetGeoTransform(), mask.GetGeoTransform(), rtol=0, atol=1e-6):
+                raise ValueError("Quality mask grid differs from image grid")
+        a, b = hr.GetGeoTransform(), lr.GetGeoTransform()
+        if not same_crs(hr, lr) or any(abs(t) > 1e-8 for t in (a[2], a[4], b[2], b[4])) or min(a[1], b[1], -a[5], -b[5]) <= 0:
+            raise ValueError("Expected common CRS and north-up grids")
+        ratio = round(b[1] / a[1])
+        if ratio < 1 or not np.allclose([b[1]/a[1], b[5]/a[5]], ratio, rtol=0, atol=1e-8) or not np.allclose([a[0], a[3]], [b[0], b[3]], rtol=0, atol=1e-6):
+            raise ValueError("Thermal and optical grids must share origin and integer scale ratio")
+        return ratio
+
     def trainSharpener(self):
         scene_hr = self._open_raster(self.highResFile, "high-resolution image")
         mask_hr = self._open_raster(
@@ -202,6 +227,10 @@ class DecisionTreeSharpener:
         )
 
         try:
+            ratio = self._check_grids(scene_hr, scene_lr, mask_hr, mask_lr)
+            if self.scaleFactor is not None and self.scaleFactor != ratio:
+                raise ValueError("Configured scaleFactor differs from raster grid ratio")
+            self.scaleFactor = ratio
             bands = self._get_band_map(scene_hr)
             size_x = scene_hr.RasterXSize
             size_y = scene_hr.RasterYSize
@@ -219,6 +248,8 @@ class DecisionTreeSharpener:
             valid_lr = (
                 np.isfinite(low_data)
                 & (low_data != NODATA_LR)
+                & (low_data != scene_lr.GetRasterBand(1).GetNoDataValue())
+                & ((low_data > 0) if self.disaggregatingTemperature else True)
                 & self._low_quality_mask(low_quality)
             )
             candidate_pixels = np.argwhere(valid_lr)
@@ -235,7 +266,7 @@ class DecisionTreeSharpener:
 
                 xsize = min(self.scaleFactor, size_x - xoff)
                 ysize = min(self.scaleFactor, size_y - yoff)
-                if xsize <= 0 or ysize <= 0:
+                if xsize != self.scaleFactor or ysize != self.scaleFactor:
                     continue
 
                 quality = mask_hr.ReadAsArray(xoff, yoff, xsize, ysize)
@@ -246,6 +277,9 @@ class DecisionTreeSharpener:
                 cube = self._read_band_window(
                     bands, xoff, yoff, xsize, ysize
                 )
+                valid_hr &= np.isfinite(cube).all(axis=-1)
+                if valid_hr.mean() < 0.9:
+                    continue
                 cv, features = self._mean_cv(cube, valid_hr)
 
                 if features is None or not np.isfinite(cv):

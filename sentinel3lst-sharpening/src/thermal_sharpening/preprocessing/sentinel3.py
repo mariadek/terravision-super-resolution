@@ -133,6 +133,7 @@ def _warp(
 
     if src_nodata is not None:
         kwargs["srcNodata"] = src_nodata
+        kwargs["dstNodata"] = src_nodata
 
     if resample_alg is not None:
         kwargs["resampleAlg"] = resample_alg
@@ -218,7 +219,7 @@ def s3_preprocessor(filename, highfile):
     mask = _read_nc_variable(
         source_dir / "flags_in.nc",
         "bayes_in",
-        fill_value=0,
+        fill_value=255,
     )
 
     # ------------------------------------------------------------------
@@ -311,7 +312,7 @@ def s3_preprocessor(filename, highfile):
         _write_tiff(data_tif, lst, driver, nodata=NODATA)
 
         # The original code created mask.tif but never wrote the mask.
-        _write_tiff(mask_tif, mask, driver)
+        _write_tiff(mask_tif, mask, driver, nodata=255)
 
         # Create geolocation VRTs.
         _create_geolocation_vrt(
@@ -346,6 +347,7 @@ def s3_preprocessor(filename, highfile):
             geolocated_mask,
             dst_srs="EPSG:4326",
             geoloc=True,
+            src_nodata=255,
             resample_alg=gdal.GRA_NearestNeighbour,
         )
 
@@ -367,6 +369,7 @@ def s3_preprocessor(filename, highfile):
             dst_srs=projection,
             bounds=target_bounds,
             resolution=OUTPUT_RESOLUTION,
+            src_nodata=255,
             resample_alg=gdal.GRA_NearestNeighbour,
         )
 
